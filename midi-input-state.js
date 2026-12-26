@@ -188,8 +188,11 @@ if (typeof window !== 'undefined') {
   // This is dependency wiring only; no musical decision is made in the MIDI layer.
   if (typeof document !== 'undefined' && document.readyState === 'loading'
       && typeof window.padWebFormatObservedUstInlineHtml !== 'function') {
-    document.write('<script src="pad-core/observed-structure.js?v=6.7.52"><\/script>');
-    document.write('<script src="observed-ust-consumer.js?v=6.7.53"><\/script>');
+    // Inherit this file's own cache version, so a version bump in index.html / sw.js cannot leave these behind.
+    const ownSrc = (document.currentScript && document.currentScript.src) || '';
+    const version = ownSrc.includes('?') ? ownSrc.slice(ownSrc.indexOf('?')) : '';
+    document.write('<script src="pad-core/observed-structure.js' + version + '"><\/script>');
+    document.write('<script src="observed-ust-consumer.js' + version + '"><\/script>');
   }
 }
 
