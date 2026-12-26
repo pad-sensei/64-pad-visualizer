@@ -19,17 +19,19 @@ function toggleLinkMode() {
   if (btn) btn.classList.toggle('active', linkMode);
   if (linkMode) {
     if (typeof padWebSetLatestObservedShellUstPayload === 'function') padWebSetLatestObservedShellUstPayload(null);
+    renderPianoDisplay(lastRenderState);
     applyLinkDim();
   } else {
     removeLinkDim();
+    lastPianoKey = null;
     midiActiveNotes.clear();
     updateMidiDisplay();
   }
 }
 
-function applyLinkDim() {
+function applyLinkDim(ids = ['pad-grid', 'piano-display', 'guitar-diagram', 'bass-diagram']) {
   var NS = 'http://www.w3.org/2000/svg';
-  ['pad-grid', 'piano-display', 'guitar-diagram', 'bass-diagram'].forEach(function(id) {
+  ids.forEach(function(id) {
     var svg = document.getElementById(id);
     if (!svg || svg.querySelector('.link-dim')) return;
     var vb = svg.getAttribute('viewBox');
@@ -57,6 +59,7 @@ function toggleSoundExpand() {
 }
 
 function toggleMemoryView(mode) {
+  const leavingPerform = memoryViewMode === 'perform' && mode !== 'perform';
   memoryViewMode = mode;
   if (typeof window.padWebPushMemoryViewChanged === 'function') window.padWebPushMemoryViewChanged(mode);
   // Single Perform toggle: lit in Perform (play-only) view, off in Memory (edit) view.
@@ -67,6 +70,7 @@ function toggleMemoryView(mode) {
     PerformState.activePad = null;
   }
   updateMemorySlotUI();
+  if (leavingPerform) render();
 }
 
 // Single Perform toggle switch (replaces the old Memory|Perform two-button pair).
@@ -279,7 +283,36 @@ function toggleBassFret(stringIdx, fret) {
 // ========================================
 // PIANO DISPLAY
 // ========================================
-function renderPianoDisplay(stateOrRootPC, pcsSetOpt) {
+function pianoDisplayNotes(inputMidi) {
+  const { mode } = AppState;
+  if (memoryViewMode === 'perform' && PerformState.activePad !== null && PlainState.activeNotes.size) {
+    return { notes: PlainState.activeNotes, exactRoot: lastRenderState?.rootPC ?? -1 };
+  }
+  if (StockState.enabled && StockState.currentIndex >= 0 && StockState.lhMidi && StockState.rhMidi) {
+    return { stock: true, fixed: true };
+  }
+  const box = mode === 'chord' && VoicingState.lastBoxes?.[VoicingState.selectedBoxIdx];
+  if (box?.midiNotes) return { notes: new Set(box.midiNotes), fixed: true };
+  if (mode === 'scale' && typeof doubleStopActive === 'function' && doubleStopActive()
+      && typeof doubleStopCurrentNotes === 'function') {
+    const notes = doubleStopCurrentNotes();
+    if (notes.length) return { notes: new Set(notes), fixed: true };
+  }
+  if (mode === 'input') {
+    const notes = new Set(PlainState.activeNotes);
+    if (instrumentInputActive) getAllInputMidiNotes().forEach(n => notes.add(n));
+    return { notes };
+  }
+  if (instrumentInputActive) return { notes: inputMidi ? new Set(inputMidi) : _instrumentMidiSet };
+  if (!linkMode && midiActiveNotes.size && !chordPracticeDisplayLocked()) {
+    return { notes: midiActiveNotes, exactRoot: pianoMidiRoot };
+  }
+  return { notes: inputMidi ? new Set(inputMidi) : null };
+}
+
+let lastPianoKey;
+function renderPianoDisplay(stateOrRootPC, pcsSetOpt, inputMidi) {
+  if (!showPiano) { lastPianoKey = null; return; }
   // Handle both new state object format and legacy 2-arg format (rootPC, pcsSet)
   var state;
   if (stateOrRootPC !== null && typeof stateOrRootPC === 'object') {
@@ -288,29 +321,28 @@ function renderPianoDisplay(stateOrRootPC, pcsSetOpt) {
     state = { rootPC: stateOrRootPC != null ? stateOrRootPC : -1, activePCS: pcsSetOpt || new Set() };
   }
   const svg = document.getElementById('piano-display');
-  var pcsSet = state ? state.activePCS : new Set();
-  if (!pcsSet) pcsSet = new Set();
-  var rootPC = state ? state.rootPC : -1;
-  var bassPC = state ? state.bassPC : null;
-  var activeMidiSet = null;
-
-  const stockPinned = StockState.enabled && StockState.currentIndex >= 0 && StockState.lhMidi && StockState.rhMidi;
-  const selectedVoicingBox = !stockPinned
-    && AppState.mode === 'chord'
-    && VoicingState.selectedBoxIdx !== null
-    && VoicingState.lastBoxes
-    && VoicingState.lastBoxes[VoicingState.selectedBoxIdx];
-  if (selectedVoicingBox && selectedVoicingBox.midiNotes) {
-    activeMidiSet = new Set(selectedVoicingBox.midiNotes);
+  const { notes: activeMidiSet, stock: stockPinned, fixed: fixedVoicing, exactRoot } = pianoDisplayNotes(inputMidi);
+  if (exactRoot !== undefined) {
+    state = { rootPC: exactRoot, activePCS: new Set([...activeMidiSet].map(n => n % 12)) };
   }
-  if (AppState.mode === 'scale'
-      && typeof doubleStopActive === 'function' && doubleStopActive()
-      && typeof doubleStopCurrentNotes === 'function') {
-    var dsPianoNotes = doubleStopCurrentNotes();
-    if (dsPianoNotes.length > 0) activeMidiSet = new Set(dsPianoNotes);
+  const rootPC = state.rootPC;
+  const bassPC = state.bassPC ?? null;
+  const pcsSet = new Set(state.activePCS);
+  if (AppState.mode === 'input' && instrumentInputActive && activeMidiSet) {
+    activeMidiSet.forEach(n => pcsSet.add(n % 12));
   }
-  const pianoBaseMidi = baseMidi();
-  const pianoMidiBase = stockPinned ? 36 : (Math.floor(pianoBaseMidi / 12) - 2 + 2) * 12;
+  const octave = fixedVoicing ? AppState.octaveShift : AppState.keyboardOctave;
+  const base = BASE_MIDI + octave * 12 + AppState.semitoneShift;
+  const pianoMidiBase = stockPinned ? BASE_MIDI : Math.floor(base / 12) * 12;
+  const numOctaves = stockPinned ? 5 : 4;
+  const key = JSON.stringify([
+    pianoMidiBase, numOctaves, fixedVoicing, linkMode, showGuitar, _isMobile, _isLandscape,
+    AppState.mode, AppState.key, AppState.scaleIdx, AppState.colorOff, _rootUseFlats,
+    BuilderState.quality?.pcs, rootPC, bassPC, pcsSet, activeMidiSet, pianoSelectedNotes,
+    state.charPCS, state.guide3PCS, state.guide7PCS, state.tensionPCS, state.avoidPCS,
+    state.overlayPCS, state.overlayCharPCS, stockPinned && [StockState.lhMidi, StockState.rhMidi, StockState.degreeMap],
+  ], (_, value) => value instanceof Set ? [...value].sort() : value);
+  if (key === lastPianoKey && svg.children.length) return;
 
   // Stock mode: build keyColorFn override
   var stockMidiSet = null;
@@ -359,9 +391,9 @@ function renderPianoDisplay(stateOrRootPC, pcsSetOpt) {
     overlayPCS: state ? state.overlayPCS : null,
     overlayCharPCS: state ? state.overlayCharPCS : null,
     chordMode: AppState.mode === 'chord',
-    numOctaves: stockPinned ? 5 : 4,
+    numOctaves: numOctaves,
     startMidi: pianoMidiBase,
-    selectedNotes: pianoSelectedNotes,
+    selectedNotes: exactRoot === undefined ? pianoSelectedNotes : null,
     solo: showPiano && !showGuitar,
     width: DIAGRAM_WIDTH,
     isMobile: _isMobile,
@@ -371,6 +403,27 @@ function renderPianoDisplay(stateOrRootPC, pcsSetOpt) {
     onKeyClick: togglePianoNote,
     colorOff: AppState.colorOff,
   });
+  lastPianoKey = key;
+  if (!fixedVoicing && activeMidiSet && activeMidiSet.size) {
+    markPianoOverflow(svg, [...activeMidiSet], pianoMidiBase, pianoMidiBase + numOctaves * 12 - 1);
+  }
+  if (linkMode) {
+    applyLinkDim(['piano-display']);
+    if (midiActiveNotes.size) highlightLinkPiano([...midiActiveNotes]);
+  }
+}
+
+function markPianoOverflow(svg, notes, low, high, link = false) {
+  const mark = d => {
+    const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    arrow.setAttribute('d', d);
+    arrow.setAttribute('fill', 'var(--accent)');
+    arrow.setAttribute('pointer-events', 'none');
+    if (link) arrow.setAttribute('class', 'link-highlight');
+    svg.appendChild(arrow);
+  };
+  if (Math.min(...notes) < low) mark('M0 25 l14 -10 v20 Z');
+  if (Math.max(...notes) > high) mark('M' + (DIAGRAM_WIDTH - 2) + ' 25 l-14 -10 v20 Z');
 }
 
 
@@ -926,7 +979,7 @@ function updateInstrumentInput() {
     render(); // Re-render pads without MIDI filter
     renderGuitarDiagram(lastRenderRootPC, lastRenderActivePCS);
     renderBassDiagram(lastRenderRootPC, lastRenderActivePCS);
-    renderPianoDisplay(lastRenderRootPC, lastRenderActivePCS);
+    renderPianoDisplay(lastRenderState);
     renderParentScales();
     return;
   }
@@ -1056,11 +1109,11 @@ function updateInstrumentInput() {
       displayInputNotes.forEach(n => mergedPCS.add(n % 12));
       renderGuitarDiagram(lastRenderRootPC, mergedPCS);
       renderBassDiagram(lastRenderRootPC, mergedPCS);
-      renderPianoDisplay(lastRenderRootPC, mergedPCS);
+      renderPianoDisplay(lastRenderRootPC, mergedPCS, displayInputNotes);
     } else {
       renderGuitarDiagram(best.rootPC, inputPCS);
       renderBassDiagram(best.rootPC, inputPCS);
-      renderPianoDisplay(best.rootPC, inputPCS);
+      renderPianoDisplay(best.rootPC, inputPCS, displayInputNotes);
     }
   } else {
     detectEl.textContent = noteText;
@@ -1069,11 +1122,11 @@ function updateInstrumentInput() {
       displayInputNotes.forEach(n => mergedPCS.add(n % 12));
       renderGuitarDiagram(lastRenderRootPC, mergedPCS);
       renderBassDiagram(lastRenderRootPC, mergedPCS);
-      renderPianoDisplay(lastRenderRootPC, mergedPCS);
+      renderPianoDisplay(lastRenderRootPC, mergedPCS, displayInputNotes);
     } else {
       renderGuitarDiagram(null, inputPCS);
       renderBassDiagram(null, inputPCS);
-      renderPianoDisplay(null, inputPCS);
+      renderPianoDisplay(null, inputPCS, displayInputNotes);
     }
   }
   highlightInstrumentPads(displayInputNotes);

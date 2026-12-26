@@ -269,7 +269,10 @@ function onMidiNoteOn(note, velocity, source) {
   var padHi = bm + (ROWS - 1) * ROW_INTERVAL + (COLS - 1);
   if (!chordPracticeDisplayLocked() && (mapped < bm || mapped > padHi)) {
     var targetOct = Math.round((mapped - BASE_MIDI) / 12);
+    // The pads follow the incoming note; the keyboard stays where it was.
+    const keyboardOctave = AppState.keyboardOctave;
     if (setOctaveShift(targetOct)) {
+      AppState.keyboardOctave = keyboardOctave;
       render();
       saveAppSettings();
     }
@@ -415,6 +418,7 @@ function scheduleMidiUpdate() {
   }, MIDI_DEBOUNCE_MS);
 }
 
+let pianoMidiRoot = -1;
 function updateMidiDisplay() {
   // Panic UI clears the compatibility Set before asking the MIDI display to refresh.
   // Reconcile that explicit clear with authoritative source ownership as well.
@@ -424,6 +428,7 @@ function updateMidiDisplay() {
   const detectEl = document.getElementById('midi-detect');
   const notes = [...midiActiveNotes].sort((a, b) => a - b);
   if (notes.length === 0) {
+    pianoMidiRoot = -1;
     document.querySelectorAll('.midi-highlight').forEach(el => el.remove());
     document.querySelectorAll('.link-highlight').forEach(el => el.remove());
     if (chordPracticeDisplayLocked()) {
@@ -442,7 +447,7 @@ function updateMidiDisplay() {
     } else {
       renderGuitarDiagram(lastRenderRootPC, lastRenderActivePCS);
       renderBassDiagram(lastRenderRootPC, lastRenderActivePCS);
-      renderPianoDisplay(lastRenderRootPC, lastRenderActivePCS);
+      renderPianoDisplay(lastRenderState);
     }
     return;
   }
@@ -527,11 +532,14 @@ function updateMidiDisplay() {
   if (linkMode) {
     // Link mode: keep existing scale/chord display, just add highlight overlays
     highlightMidiInstruments(notes);
-  } else if (candidates.length > 0) {
-    const midiPCS = new Set(notes.map(n => n % 12));
-    renderGuitarDiagram(candidates[0].rootPC, midiPCS);
-    renderBassDiagram(candidates[0].rootPC, midiPCS);
-    renderPianoDisplay(candidates[0].rootPC, midiPCS);
+  } else {
+    pianoMidiRoot = candidates[0]?.rootPC ?? -1;
+    if (candidates.length > 0) {
+      const midiPCS = new Set(notes.map(n => n % 12));
+      renderGuitarDiagram(candidates[0].rootPC, midiPCS);
+      renderBassDiagram(candidates[0].rootPC, midiPCS);
+    }
+    renderPianoDisplay(lastRenderState);
   }
   highlightMidiPads(notes);
 }
@@ -567,29 +575,7 @@ function highlightMidiInstruments(midiNotes) {
     }
   }
 
-  // --- Piano: circles on keys over dim ---
-  var pianoSvg = document.getElementById('piano-display');
-  if (pianoSvg && pianoSvg.children.length > 0) {
-    var hitRects = [...pianoSvg.querySelectorAll('rect[cursor="pointer"]')];
-    hitRects.forEach(function(hr) {
-      var midi = parseInt(hr.dataset.midi);
-      if (!noteSet.has(midi)) return;
-      var kx = parseFloat(hr.getAttribute('x'));
-      var ky = parseFloat(hr.getAttribute('y'));
-      var kw = parseFloat(hr.getAttribute('width'));
-      var kh = parseFloat(hr.getAttribute('height'));
-      // Circle centered on the key
-      var c = document.createElementNS(NS, 'circle');
-      c.setAttribute('cx', kx + kw / 2);
-      c.setAttribute('cy', ky + kh / 2);
-      c.setAttribute('r', Math.min(kw, kh) * 0.35);
-      c.setAttribute('fill', '#fff');
-      c.setAttribute('opacity', '0.9');
-      c.setAttribute('class', 'link-highlight');
-      c.setAttribute('pointer-events', 'none');
-      pianoSvg.appendChild(c);
-    });
-  }
+  highlightLinkPiano(midiNotes);
 
   // --- Guitar: bright circles over dim ---
   var guitarSvg = document.getElementById('guitar-diagram');
@@ -630,6 +616,38 @@ function highlightMidiInstruments(midiNotes) {
       hl.setAttribute('class', 'link-highlight');
       hl.setAttribute('pointer-events', 'none');
       bassSvg.appendChild(hl);
+    });
+  }
+}
+
+function highlightLinkPiano(midiNotes) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const noteSet = new Set(midiNotes);
+  // --- Piano: circles on keys over dim ---
+  var pianoSvg = document.getElementById('piano-display');
+  if (showPiano && pianoSvg && pianoSvg.children.length > 0) {
+    var hitRects = [...pianoSvg.querySelectorAll('rect[cursor="pointer"]')];
+    if (hitRects.length) {
+      const pitches = hitRects.map(hr => Number(hr.dataset.midi));
+      markPianoOverflow(pianoSvg, midiNotes, Math.min(...pitches), Math.max(...pitches), true);
+    }
+    hitRects.forEach(function(hr) {
+      var midi = parseInt(hr.dataset.midi);
+      if (!noteSet.has(midi)) return;
+      var kx = parseFloat(hr.getAttribute('x'));
+      var ky = parseFloat(hr.getAttribute('y'));
+      var kw = parseFloat(hr.getAttribute('width'));
+      var kh = parseFloat(hr.getAttribute('height'));
+      // Circle centered on the key
+      var c = document.createElementNS(NS, 'circle');
+      c.setAttribute('cx', kx + kw / 2);
+      c.setAttribute('cy', ky + kh / 2);
+      c.setAttribute('r', Math.min(kw, kh) * 0.35);
+      c.setAttribute('fill', '#fff');
+      c.setAttribute('opacity', '0.9');
+      c.setAttribute('class', 'link-highlight');
+      c.setAttribute('pointer-events', 'none');
+      pianoSvg.appendChild(c);
     });
   }
 }
