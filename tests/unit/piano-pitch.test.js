@@ -227,3 +227,15 @@ it('returns to the mode display when Perform is left with its button', () => {
   expect(lit(`toggleMemoryView('perform'); PlainState.memory[0] = { midiNotes: [48,64,67] }; performPadTap(0)`)).toEqual([48,64,67]);
   expect(lit('togglePerformMode()')).toEqual(scale);
 });
+
+it('follows the pads again when a host moves them directly, even back to the same octave', () => {
+  const { lit, hits } = piano();
+  const low = () => Math.min(...hits().map(e => +e.dataset.midi));
+  lit(scaleMode);
+  lit('onMidiNoteOn(100,100); onMidiNoteOff(100)');
+  expect(low()).toBe(36);
+  lit('AppState.octaveShift = 2; render()'); // the Desktop app writes the octave itself
+  expect(low()).toBe(60);
+  lit('AppState.octaveShift = 3; render()');
+  expect(low()).toBe(72);
+});

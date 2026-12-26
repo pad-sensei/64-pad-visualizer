@@ -69,7 +69,6 @@ function setOctaveShift(value) {
   var clamped = Math.max(-1, Math.min(3, value));
   if (clamped === AppState.octaveShift) return false;
   AppState.octaveShift = clamped;
-  AppState.pianoOctave = null;
   updateOctaveLabel();
   if ((TastyState.enabled || StockState.enabled) && typeof refreshActiveVoicingPadLayout === 'function') {
     refreshActiveVoicingPadLayout();
