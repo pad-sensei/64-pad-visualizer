@@ -279,7 +279,7 @@ function toggleBassFret(stringIdx, fret) {
 // ========================================
 // PIANO DISPLAY
 // ========================================
-function renderPianoDisplay(stateOrRootPC, pcsSetOpt) {
+function renderPianoDisplay(stateOrRootPC, pcsSetOpt, inputMidi) {
   // Handle both new state object format and legacy 2-arg format (rootPC, pcsSet)
   var state;
   if (stateOrRootPC !== null && typeof stateOrRootPC === 'object') {
@@ -309,8 +309,24 @@ function renderPianoDisplay(stateOrRootPC, pcsSetOpt) {
     var dsPianoNotes = doubleStopCurrentNotes();
     if (dsPianoNotes.length > 0) activeMidiSet = new Set(dsPianoNotes);
   }
-  const pianoBaseMidi = baseMidi();
-  const pianoMidiBase = stockPinned ? 36 : (Math.floor(pianoBaseMidi / 12) - 2 + 2) * 12;
+  // Keep existing voicing ranges. Ordinary input must not follow MIDI's automatic pad shifts.
+  const fixedVoicing = stockPinned || activeMidiSet !== null;
+  const pianoMidiBase = fixedVoicing && !stockPinned ? Math.floor(baseMidi() / 12) * 12 : BASE_MIDI;
+  const numOctaves = stockPinned ? 5 : 4;
+  if (!fixedVoicing) {
+    if (AppState.mode === 'input') {
+      activeMidiSet = new Set(PlainState.activeNotes);
+      if (instrumentInputActive) {
+        getAllInputMidiNotes().forEach(n => activeMidiSet.add(n));
+        pcsSet = new Set(pcsSet);
+        activeMidiSet.forEach(n => pcsSet.add(n % 12));
+      }
+    } else if (inputMidi) {
+      activeMidiSet = new Set(inputMidi);
+    } else if (instrumentInputActive && _instrumentMidiSet) {
+      activeMidiSet = _instrumentMidiSet;
+    }
+  }
 
   // Stock mode: build keyColorFn override
   var stockMidiSet = null;
@@ -359,7 +375,7 @@ function renderPianoDisplay(stateOrRootPC, pcsSetOpt) {
     overlayPCS: state ? state.overlayPCS : null,
     overlayCharPCS: state ? state.overlayCharPCS : null,
     chordMode: AppState.mode === 'chord',
-    numOctaves: stockPinned ? 5 : 4,
+    numOctaves: numOctaves,
     startMidi: pianoMidiBase,
     selectedNotes: pianoSelectedNotes,
     solo: showPiano && !showGuitar,
@@ -371,6 +387,22 @@ function renderPianoDisplay(stateOrRootPC, pcsSetOpt) {
     onKeyClick: togglePianoNote,
     colorOff: AppState.colorOff,
   });
+  if (!fixedVoicing && activeMidiSet && activeMidiSet.size) {
+    markPianoOverflow(svg, [...activeMidiSet], pianoMidiBase, pianoMidiBase + numOctaves * 12 - 1);
+  }
+}
+
+function markPianoOverflow(svg, notes, low, high, link = false) {
+  const mark = d => {
+    const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    arrow.setAttribute('d', d);
+    arrow.setAttribute('fill', 'var(--accent)');
+    arrow.setAttribute('pointer-events', 'none');
+    if (link) arrow.setAttribute('class', 'link-highlight');
+    svg.appendChild(arrow);
+  };
+  if (Math.min(...notes) < low) mark('M0 25 l7 -6 v12 Z');
+  if (Math.max(...notes) > high) mark('M' + (DIAGRAM_WIDTH - 2) + ' 25 l-7 -6 v12 Z');
 }
 
 
@@ -1056,11 +1088,11 @@ function updateInstrumentInput() {
       displayInputNotes.forEach(n => mergedPCS.add(n % 12));
       renderGuitarDiagram(lastRenderRootPC, mergedPCS);
       renderBassDiagram(lastRenderRootPC, mergedPCS);
-      renderPianoDisplay(lastRenderRootPC, mergedPCS);
+      renderPianoDisplay(lastRenderRootPC, mergedPCS, displayInputNotes);
     } else {
       renderGuitarDiagram(best.rootPC, inputPCS);
       renderBassDiagram(best.rootPC, inputPCS);
-      renderPianoDisplay(best.rootPC, inputPCS);
+      renderPianoDisplay(best.rootPC, inputPCS, displayInputNotes);
     }
   } else {
     detectEl.textContent = noteText;
@@ -1069,11 +1101,11 @@ function updateInstrumentInput() {
       displayInputNotes.forEach(n => mergedPCS.add(n % 12));
       renderGuitarDiagram(lastRenderRootPC, mergedPCS);
       renderBassDiagram(lastRenderRootPC, mergedPCS);
-      renderPianoDisplay(lastRenderRootPC, mergedPCS);
+      renderPianoDisplay(lastRenderRootPC, mergedPCS, displayInputNotes);
     } else {
       renderGuitarDiagram(null, inputPCS);
       renderBassDiagram(null, inputPCS);
-      renderPianoDisplay(null, inputPCS);
+      renderPianoDisplay(null, inputPCS, displayInputNotes);
     }
   }
   highlightInstrumentPads(displayInputNotes);

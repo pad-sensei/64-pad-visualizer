@@ -531,7 +531,9 @@ function updateMidiDisplay() {
     const midiPCS = new Set(notes.map(n => n % 12));
     renderGuitarDiagram(candidates[0].rootPC, midiPCS);
     renderBassDiagram(candidates[0].rootPC, midiPCS);
-    renderPianoDisplay(candidates[0].rootPC, midiPCS);
+    renderPianoDisplay(candidates[0].rootPC, midiPCS, notes);
+  } else {
+    renderPianoDisplay(null, new Set(notes.map(n => n % 12)), notes);
   }
   highlightMidiPads(notes);
 }
@@ -571,6 +573,10 @@ function highlightMidiInstruments(midiNotes) {
   var pianoSvg = document.getElementById('piano-display');
   if (pianoSvg && pianoSvg.children.length > 0) {
     var hitRects = [...pianoSvg.querySelectorAll('rect[cursor="pointer"]')];
+    if (hitRects.length) {
+      const pitches = hitRects.map(hr => Number(hr.dataset.midi));
+      markPianoOverflow(pianoSvg, midiNotes, Math.min(...pitches), Math.max(...pitches), true);
+    }
     hitRects.forEach(function(hr) {
       var midi = parseInt(hr.dataset.midi);
       if (!noteSet.has(midi)) return;
