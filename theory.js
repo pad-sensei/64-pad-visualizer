@@ -65,9 +65,12 @@ function setGenrePreset(genre) {
 // ========================================
 function baseMidi() { return BASE_MIDI + AppState.octaveShift * 12 + AppState.semitoneShift; }
 
-function setOctaveShift(value) {
+// Only external MIDI auto-fit can move the pads independently of the piano.
+let pianoOctaveBeforeAutoFit = null;
+function setOctaveShift(value, midiAutoFit = false) {
   var clamped = Math.max(-1, Math.min(3, value));
   if (clamped === AppState.octaveShift) return false;
+  pianoOctaveBeforeAutoFit = midiAutoFit ? (pianoOctaveBeforeAutoFit ?? AppState.octaveShift) : null;
   AppState.octaveShift = clamped;
   updateOctaveLabel();
   if ((TastyState.enabled || StockState.enabled) && typeof refreshActiveVoicingPadLayout === 'function') {

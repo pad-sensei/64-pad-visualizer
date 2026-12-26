@@ -953,6 +953,8 @@ function render() {
   }
 
   const state = computeRenderState();
+  // Perform can overwrite the same state object for the pads, including on stop.
+  const pianoState = memoryViewMode === 'perform' ? { ...state } : state;
   // C-fixed mode (Pad OS): pad/LED だけ C Major に固定する別 state を作る。
   // 他 UI（staff/guitar/bass/piano/circle/legend/info）は通常の state を使う。
   // Codex P1 fix 2026-04-14.
@@ -1194,7 +1196,7 @@ function render() {
   // Guitar/bass positions already computed above (before renderPads)
   renderGuitarDiagram(state.rootPC, state.activePCS, state.bassPC, state.overlayPCS, state.overlayCharPCS, state);
   renderBassDiagram(state.rootPC, state.activePCS, state.bassPC, state.overlayPCS, state.overlayCharPCS, state);
-  renderPianoDisplay(state);
+  renderPianoDisplay(pianoState);
   renderCircle();
 
   // Re-apply instrument highlights after SVG rebuild

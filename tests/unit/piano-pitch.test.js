@@ -6,13 +6,22 @@ function piano() {
   const element = tag => ({
     tag, children: [], style: {}, dataset: {}, attrs: {},
     setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute() {},
-    addEventListener() {}, appendChild(child) { this.children.push(child); },
+    classList: { toggle() {} }, getAttribute(k) { return this.attrs[k]; },
+    querySelectorAll(selector) {
+      return this.children.filter(e => selector === 'rect[cursor="pointer"]'
+        ? e.attrs.cursor === 'pointer' : '.' + e.attrs.class === selector);
+    },
+    querySelector(selector) { return this.querySelectorAll(selector)[0]; },
+    addEventListener() {}, appendChild(child) {
+      this.children.push(child);
+      child.remove = () => { this.children = this.children.filter(e => e !== child); };
+    },
     set innerHTML(value) { if (!value) this.children = []; },
   });
   const svg = element('svg');
   const c = vm.createContext({
     document: {
-      write() {}, readyState: 'loading', addEventListener() {}, querySelectorAll: () => [],
+      write() {}, readyState: 'loading', addEventListener() {}, querySelectorAll: selector => svg.querySelectorAll(selector),
       getElementById: id => id === 'piano-display' ? svg : element('div'),
       createElementNS: (_, tag) => element(tag),
     },
@@ -22,15 +31,15 @@ function piano() {
   c.window = c;
   const run = code => vm.runInContext(code, c);
   for (const file of ['pad-core/data', 'pad-core/theory', 'pad-core/render', 'pad-core/chord-resolver',
-    'data', 'theory', 'plain', 'builder', 'instruments', 'render', 'midi-input-state', 'midi']) {
+    'data', 'theory', 'plain', 'builder', 'instruments', 'render', 'midi-input-state', 'midi', 'perform']) {
     run(readFileSync(file + '.js', 'utf8'));
   }
   for (const name of ['renderDiatonicBar', 'renderParentScales', 'renderVoicingBoxes',
     'updateGuitarPositions', 'updateBassPositions', 'renderLegend', 'renderStaff', 'renderPads',
     'renderCircle', '_syncOverlayHighlight', 'updateLaunchpadLEDs', 'renderGuitarDiagram', 'renderBassDiagram', 'highlightMidiPads',
-    'updatePlainDisplay', 'noteOn', 'noteOff', 'ensureAudioResumed', 'handlePerformMidi',
+    'updatePlainDisplay', 'noteOn', 'noteOff', 'ensureAudioResumed', 'noteOffAll', 'playMidiNotes', 'updateMemorySlotUI', 'playCurrentChord',
     'refreshLaunchpadLEDs', 'padWebPatchPushMidiDiag', 'updateOctaveLabel', 'saveAppSettings']) c[name] = () => {};
-  run(`AppState.mode = 'input'; PlainState.subMode = 'capture';
+  run(`showPiano = true; AppState.mode = 'input'; PlainState.subMode = 'capture';
 
     scheduleMidiUpdate = updateMidiDisplay; applyVelocityCurve = v => v;`);
   function lit(code) {
@@ -41,7 +50,9 @@ function piano() {
     return hits.filter((_, i) => !['#eee', '#222'].includes(keys[i].attrs.fill))
       .map(e => Number(e.dataset.midi)).sort((a, b) => a - b);
   }
-  return { lit, markers: () => svg.children.filter(e => e.tag === 'path').length };
+  const hits = () => svg.querySelectorAll('rect[cursor="pointer"]');
+  const color = n => svg.children.filter(e => e.tag === 'rect')[hits().findIndex(e => +e.dataset.midi === n)].attrs.fill;
+  return { lit, hits, color, links: () => svg.querySelectorAll('.link-highlight').length, markers: () => svg.children.filter(e => e.tag === 'path').length };
 }
 
 it('lights only the selected pad pitches', () => {
@@ -93,4 +104,89 @@ it('keeps a named chord across octaves and a selected voicing at its own pitches
   expect(lit(`VoicingState.selectedBoxIdx = 0;
     VoicingState.lastBoxes = [{ midiNotes: [48,64,67] }];
     renderPianoDisplay(0, new Set([0,4,7]))`)).toEqual([48,64,67]);
+});
+
+const scaleMode = "AppState.colorOff = false; AppState.mode = 'scale'; AppState.key = 0; AppState.scaleIdx = 0; render()";
+
+it('B1 clears keys and overflow when Link starts mid-hold', () => {
+  const { lit, markers, links } = piano();
+  const scale = lit(scaleMode);
+  expect(lit('onMidiNoteOn(61,100); onMidiNoteOn(84,100)')).toEqual([61]);
+  lit('toggleLinkMode()');
+  const heldLinks = links();
+  lit('onMidiNoteOff(61); onMidiNoteOff(84)');
+  expect(markers()).toBe(0);
+  expect(links()).toBe(0);
+  expect(lit('')).toEqual(scale);
+  expect(heldLinks).toBe(2);
+});
+
+it.each([
+  ['Scale', scaleMode],
+  ['Stock', `AppState.mode = 'chord';
+    Object.assign(StockState, { enabled: true, currentIndex: 0, lhMidi: [36], rhMidi: [60], degreeMap: {} }); render()`],
+  ['voicing', `AppState.mode = 'chord'; BuilderState.root = 0; BuilderState.quality = { name: 'Maj', pcs: [0,4,7] };
+    VoicingState.selectedBoxIdx = 0; VoicingState.lastBoxes = [{ midiNotes: [36,52,55] }]; render()`],
+])('B2 Perform overrides and restores %s', (mode, setup) => {
+  const { lit } = piano();
+  const before = lit(setup);
+  if (mode === 'voicing') expect(before).toEqual([36,52,55]);
+  if (mode === 'Stock') expect(before).toEqual([36,60]);
+  expect(lit(`memoryViewMode = 'perform'; PlainState.memory[0] = { midiNotes: [48,64,67] }; performPadTap(0)`)).toEqual([48,64,67]);
+  expect(lit('clearPerform()')).toEqual(before);
+});
+
+it.each([-1,1,2,3])('B3 manual octave %i moves keys and click targets', octave => {
+  const { lit, hits } = piano();
+  lit(scaleMode);
+  const start = 36 + octave * 12;
+  expect(lit(`shiftOctave(${octave})`).filter(n => n % 12 === 0)).toEqual([start,start+12,start+24,start+36]);
+  const range = () => hits().map(e => +e.dataset.midi).sort((a,b) => a-b);
+  const expected = Array.from({length: 48}, (_, i) => start + i);
+  expect(range()).toEqual(expected);
+  lit(`onMidiNoteOn(${octave < 0 ? 96 : 24},100)`);
+  expect(range()).toEqual(expected);
+});
+
+it('C2 keeps held pitches through a full redraw', () => {
+  const { lit } = piano();
+  lit(scaleMode);
+  lit('onMidiNoteOn(61,100)');
+  expect(lit("toggleInstrument('guitar')")).toEqual([61]);
+});
+
+it('C2 redraws Link circles and overflow while held', () => {
+  const { lit, links } = piano();
+  lit(scaleMode);
+  lit('toggleLinkMode(); onMidiNoteOn(61,100); onMidiNoteOn(84,100)');
+  expect(links()).toBe(2);
+  lit("toggleInstrument('guitar')");
+  expect(links()).toBe(2);
+});
+
+it('C3 restores the characteristic B color after release', () => {
+  const { lit, color } = piano();
+  lit(scaleMode);
+  const b = color(59);
+  expect(b).not.toBe(color(57));
+  lit('onMidiNoteOn(61,100); onMidiNoteOff(61)');
+  expect(color(59)).toBe(b);
+});
+
+it('C1 skips hidden and unchanged keyboards', () => {
+  const { lit, hits } = piano();
+  lit('showPiano = false; render()');
+  expect(hits()).toHaveLength(0);
+  lit('showPiano = true; togglePlainNote(60)');
+  const key = hits()[0];
+  expect(key).toBeDefined();
+  lit('render()');
+  expect(hits()[0]).toBe(key);
+  lit(scaleMode);
+  lit('[48,64,67].forEach(n => onMidiNoteOn(n,100))');
+  const heldKey = hits()[0];
+  lit('render()');
+  expect(hits()[0]).toBe(heldKey);
+  lit('onMidiNoteOff(67)');
+  expect(hits()[0]).not.toBe(heldKey);
 });
