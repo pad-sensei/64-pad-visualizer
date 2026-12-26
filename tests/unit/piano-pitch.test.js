@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-function piano() {
+function piano(store = {}) {
   const element = tag => ({
     tag, children: [], style: {}, dataset: {}, attrs: {},
     setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute() {},
@@ -26,7 +26,7 @@ function piano() {
       createElementNS: (_, tag) => element(tag),
     },
     location: { pathname: '/', search: '' }, matchMedia: () => ({ matches: false }),
-    localStorage: { getItem: () => null }, t: s => s, _selectedPS: null,
+    localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } }, t: s => s, _selectedPS: null,
   });
   c.window = c;
   const run = code => vm.runInContext(code, c);
@@ -38,7 +38,9 @@ function piano() {
     'updateGuitarPositions', 'updateBassPositions', 'renderLegend', 'renderStaff', 'renderPads',
     'renderCircle', '_syncOverlayHighlight', 'updateLaunchpadLEDs', 'renderGuitarDiagram', 'renderBassDiagram', 'highlightMidiPads',
     'updatePlainDisplay', 'noteOn', 'noteOff', 'ensureAudioResumed', 'noteOffAll', 'playMidiNotes', 'updateMemorySlotUI', 'playCurrentChord',
-    'refreshLaunchpadLEDs', 'padWebPatchPushMidiDiag', 'updateOctaveLabel', 'saveAppSettings']) c[name] = () => {};
+    'refreshLaunchpadLEDs', 'padWebPatchPushMidiDiag', 'updateOctaveLabel']) c[name] = () => {};
+  const save = c.saveAppSettings;
+  c.saveAppSettings = () => {};
   run(`showPiano = true; AppState.mode = 'input'; PlainState.subMode = 'capture';
 
     scheduleMidiUpdate = updateMidiDisplay; applyVelocityCurve = v => v;`);
@@ -52,7 +54,7 @@ function piano() {
   }
   const hits = () => svg.querySelectorAll('rect[cursor="pointer"]');
   const color = n => svg.children.filter(e => e.tag === 'rect')[hits().findIndex(e => +e.dataset.midi === n)].attrs.fill;
-  return { lit, hits, color, links: () => svg.querySelectorAll('.link-highlight').length, markers: () => svg.children.filter(e => e.tag === 'path').length };
+  return { save, lit, hits, color, links: () => svg.querySelectorAll('.link-highlight').length, markers: () => svg.children.filter(e => e.tag === 'path').length };
 }
 
 it('lights only the selected pad pitches', () => {
@@ -189,4 +191,39 @@ it('C1 skips hidden and unchanged keyboards', () => {
   expect(hits()[0]).toBe(heldKey);
   lit('onMidiNoteOff(67)');
   expect(hits()[0]).not.toBe(heldKey);
+});
+
+it('shows every double-stop note after incoming MIDI moved the pads', () => {
+  const { lit } = piano();
+  lit(scaleMode);
+  lit('onMidiNoteOn(100,100); onMidiNoteOff(100)');
+  lit(`doubleStopActive = () => true; doubleStopCurrentNotes = () => [83,86]`);
+  expect(lit('renderPianoDisplay(lastRenderState)')).toEqual([83,86]);
+});
+
+it('keeps the keyboard range across a reload after incoming MIDI moved the pads', () => {
+  const range = p => p.hits().map(e => +e.dataset.midi).sort((a,b) => a-b);
+  const store = {};
+  const first = piano(store);
+  first.lit(scaleMode);
+  const before = range(first);
+  first.lit('onMidiNoteOn(100,100); onMidiNoteOff(100)');
+  expect(range(first)).toEqual(before);
+  first.save();
+  const second = piano(store);
+  second.lit('loadAppSettings(); showPiano = true; render()');
+  expect(range(second)).toEqual(before);
+  second.lit('shiftOctave(-1)');
+  expect(range(second)[0]).toBe(60); // moved by hand: the keyboard follows the pads again
+  second.save();
+  const third = piano(store);
+  third.lit('loadAppSettings(); showPiano = true; render()');
+  expect(range(third)).toEqual(range(second));
+});
+
+it('returns to the mode display when Perform is left with its button', () => {
+  const { lit } = piano();
+  const scale = lit(scaleMode);
+  expect(lit(`toggleMemoryView('perform'); PlainState.memory[0] = { midiNotes: [48,64,67] }; performPadTap(0)`)).toEqual([48,64,67]);
+  expect(lit('togglePerformMode()')).toEqual(scale);
 });

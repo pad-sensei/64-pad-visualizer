@@ -269,7 +269,10 @@ function onMidiNoteOn(note, velocity, source) {
   var padHi = bm + (ROWS - 1) * ROW_INTERVAL + (COLS - 1);
   if (!chordPracticeDisplayLocked() && (mapped < bm || mapped > padHi)) {
     var targetOct = Math.round((mapped - BASE_MIDI) / 12);
-    if (setOctaveShift(targetOct, true)) {
+    // The pads follow the incoming note; the keyboard stays where it was.
+    const pianoOctave = AppState.pianoOctave ?? AppState.octaveShift;
+    if (setOctaveShift(targetOct)) {
+      AppState.pianoOctave = pianoOctave;
       render();
       saveAppSettings();
     }

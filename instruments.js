@@ -59,6 +59,7 @@ function toggleSoundExpand() {
 }
 
 function toggleMemoryView(mode) {
+  const leavingPerform = memoryViewMode === 'perform' && mode !== 'perform';
   memoryViewMode = mode;
   if (typeof window.padWebPushMemoryViewChanged === 'function') window.padWebPushMemoryViewChanged(mode);
   // Single Perform toggle: lit in Perform (play-only) view, off in Memory (edit) view.
@@ -69,6 +70,7 @@ function toggleMemoryView(mode) {
     PerformState.activePad = null;
   }
   updateMemorySlotUI();
+  if (leavingPerform) render();
 }
 
 // Single Perform toggle switch (replaces the old Memory|Perform two-button pair).
@@ -329,7 +331,7 @@ function renderPianoDisplay(stateOrRootPC, pcsSetOpt, inputMidi) {
   if (AppState.mode === 'input' && instrumentInputActive && activeMidiSet) {
     activeMidiSet.forEach(n => pcsSet.add(n % 12));
   }
-  const octave = pianoOctaveBeforeAutoFit ?? AppState.octaveShift;
+  const octave = fixedVoicing ? AppState.octaveShift : AppState.pianoOctave ?? AppState.octaveShift;
   const base = BASE_MIDI + octave * 12 + AppState.semitoneShift;
   const pianoMidiBase = stockPinned ? BASE_MIDI : Math.floor(base / 12) * 12;
   const numOctaves = stockPinned ? 5 : 4;
