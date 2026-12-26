@@ -331,7 +331,7 @@ function renderPianoDisplay(stateOrRootPC, pcsSetOpt, inputMidi) {
   if (AppState.mode === 'input' && instrumentInputActive && activeMidiSet) {
     activeMidiSet.forEach(n => pcsSet.add(n % 12));
   }
-  const octave = fixedVoicing ? AppState.octaveShift : keyboardOctave();
+  const octave = fixedVoicing ? AppState.octaveShift : AppState.keyboardOctave;
   const base = BASE_MIDI + octave * 12 + AppState.semitoneShift;
   const pianoMidiBase = stockPinned ? BASE_MIDI : Math.floor(base / 12) * 12;
   const numOctaves = stockPinned ? 5 : 4;

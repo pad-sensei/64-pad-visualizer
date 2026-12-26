@@ -32,8 +32,15 @@ const AppState = {
   key: 0,
   mode: 'chord',  // 'scale' | 'chord' | 'input'
   scaleIdx: 0,
-  octaveShift: 0, // -1, 0, +1, +2 — shifts entire grid like Push's octave up/down
-  midiFit: null, // { pads, piano }: incoming MIDI moved the pads to `pads`; the keyboard stays at `piano`
+  // -1, 0, +1, +2 — shifts entire grid like Push's octave up/down. The keyboard diagram follows the
+  // pads whenever this changes, whoever writes it; incoming MIDI sets keyboardOctave back afterwards.
+  get octaveShift() { return this._octaveShift; },
+  set octaveShift(value) {
+    if (value !== this._octaveShift) this.keyboardOctave = value;
+    this._octaveShift = value;
+  },
+  _octaveShift: 0,
+  keyboardOctave: 0,
   semitoneShift: 0, // -11 to +11 — fine-tune for 32-pad mode
   showParentScales: false, // Parent Scale panel toggle
   psSortMode: 'practical', // 'practical' | 'diatonic'
@@ -210,13 +217,6 @@ function loadBankMemory() {
   if (bank) PlainState.memory = bank.memory.map(cloneMemorySlot);
 }
 
-// Octave of the keyboard diagram. It follows the pads, except while the pads are where
-// incoming MIDI put them. Any other move of the pads, by whatever code, ends the hold.
-function keyboardOctave() {
-  if (AppState.midiFit && AppState.midiFit.pads !== AppState.octaveShift) AppState.midiFit = null;
-  return AppState.midiFit ? AppState.midiFit.piano : AppState.octaveShift;
-}
-
 // ======== SETTINGS PERSISTENCE ========
 function readToggleState(id, fallback) {
   try {
@@ -234,7 +234,7 @@ function saveAppSettings() {
       mode: AppState.mode,
       scaleIdx: AppState.scaleIdx,
       octaveShift: AppState.octaveShift,
-      keyboardOctave: keyboardOctave(),
+      keyboardOctave: AppState.keyboardOctave,
       showGuitar: readToggleState('inst-toggle-guitar', typeof showGuitar !== 'undefined' ? showGuitar : false),
       showBass: readToggleState('inst-toggle-bass', typeof showBass !== 'undefined' ? showBass : false),
       showPiano: readToggleState('inst-toggle-piano', typeof showPiano !== 'undefined' ? showPiano : false),
@@ -288,7 +288,7 @@ function loadAppSettings() {
     if (s.mode && ['scale','chord','input'].includes(s.mode)) AppState.mode = s.mode;
     if (s.scaleIdx !== undefined && s.scaleIdx >= 0 && s.scaleIdx < SCALES.length) AppState.scaleIdx = s.scaleIdx;
     if (s.octaveShift !== undefined && s.octaveShift >= -1 && s.octaveShift <= 3) AppState.octaveShift = s.octaveShift;
-    if (Number.isInteger(s.keyboardOctave) && s.keyboardOctave >= -1 && s.keyboardOctave <= 3) AppState.midiFit = { pads: AppState.octaveShift, piano: s.keyboardOctave };
+    if (Number.isInteger(s.keyboardOctave) && s.keyboardOctave >= -1 && s.keyboardOctave <= 3) AppState.keyboardOctave = s.keyboardOctave;
     if (s.showGuitar !== undefined) showGuitar = s.showGuitar;
     if (s.showBass !== undefined) showBass = s.showBass;
     if (s.showPiano !== undefined) showPiano = s.showPiano;

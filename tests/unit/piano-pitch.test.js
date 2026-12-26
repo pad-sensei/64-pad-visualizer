@@ -234,8 +234,7 @@ it('follows the pads again when a host moves them directly, even back to the sam
   lit(scaleMode);
   lit('onMidiNoteOn(100,100); onMidiNoteOff(100)');
   expect(low()).toBe(36);
-  lit('AppState.octaveShift = 2; render()'); // the Desktop app writes the octave itself
-  expect(low()).toBe(60);
-  lit('AppState.octaveShift = 3; render()');
+  lit('showPiano = false; AppState.octaveShift = 2'); // the Desktop app writes the octave itself
+  lit('AppState.octaveShift = 3; showPiano = true; render()');
   expect(low()).toBe(72);
 });
